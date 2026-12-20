@@ -1,18 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  calculateCorrelation,
-  calculateRegressionMetrics,
-  detectDataDrift,
-  parseCsv,
-  profileDataset,
-  trainSimpleLinearRegression,
-  type DataRow,
-} from "@svajna/core";
 import { z } from "zod";
+import type { DataRow } from "@svajna/core";
 
-function parseInlineDataset(content: string): { format: "csv" | "json"; rows: DataRow[] } {
+function parseInlineDataset(
+  content: string,
+  parseCsv: (text: string) => DataRow[],
+): { format: "csv" | "json"; rows: DataRow[] } {
   const trimmed = content.trim();
   if (!trimmed) {
     throw new Error("Dataset content must not be empty.");
@@ -41,7 +34,21 @@ function errorResult(error: unknown) {
   };
 }
 
-function createRemoteMcpServer(): McpServer {
+async function createRemoteMcpServer() {
+  const [{ McpServer }, core] = await Promise.all([
+    import("@modelcontextprotocol/sdk/server/mcp.js"),
+    import("@svajna/core"),
+  ]);
+
+  const {
+    calculateCorrelation,
+    calculateRegressionMetrics,
+    detectDataDrift,
+    parseCsv,
+    profileDataset,
+    trainSimpleLinearRegression,
+  } = core;
+
   const server = new McpServer({
     name: "svajna",
     version: "0.1.0",
@@ -93,7 +100,7 @@ function createRemoteMcpServer(): McpServer {
     },
     async ({ content, name }) => {
       try {
-        const parsed = parseInlineDataset(content);
+        const parsed = parseInlineDataset(content, parseCsv);
         const profile = profileDataset(name || `inline.${parsed.format}`, parsed.format, parsed.rows);
         return textResult(profile);
       } catch (error) {
@@ -116,7 +123,7 @@ function createRemoteMcpServer(): McpServer {
     },
     async ({ content, name }) => {
       try {
-        const parsed = parseInlineDataset(content);
+        const parsed = parseInlineDataset(content, parseCsv);
         const profile = profileDataset(name || `inline.${parsed.format}`, parsed.format, parsed.rows);
         const numericCols = profile.columns.filter((c) => c.kind === "number").map((c) => c.name);
         const correlations: Array<{ colA: string; colB: string; r: number }> = [];
@@ -161,7 +168,7 @@ function createRemoteMcpServer(): McpServer {
     },
     async ({ content, featureColumn, targetColumn }) => {
       try {
-        const parsed = parseInlineDataset(content);
+        const parsed = parseInlineDataset(content, parseCsv);
         const model = trainSimpleLinearRegression(parsed.rows, featureColumn, targetColumn);
         const pairs = parsed.rows
           .map((r) => ({ x: Number(r[featureColumn]), y: Number(r[targetColumn]) }))
@@ -198,8 +205,8 @@ function createRemoteMcpServer(): McpServer {
     },
     async ({ baseline, current, column }) => {
       try {
-        const base = parseInlineDataset(baseline);
-        const curr = parseInlineDataset(current);
+        const base = parseInlineDataset(baseline, parseCsv);
+        const curr = parseInlineDataset(current, parseCsv);
         return textResult(detectDataDrift(base.rows, curr.rows, column));
       } catch (error) {
         return errorResult(error);
@@ -240,7 +247,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const server = createRemoteMcpServer();
+  const [{ StreamableHTTPServerTransport }, server] = await Promise.all([
+    import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+    createRemoteMcpServer(),
+  ]);
+
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
