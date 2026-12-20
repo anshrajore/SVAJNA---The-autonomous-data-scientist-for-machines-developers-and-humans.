@@ -7,7 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { analyze, compareSchemas, loadDataset, profileDataset } from "@svajna/core";
 import { z } from "zod";
 
-const projectRoot = resolve(process.cwd());
+const projectRoot = resolve(process.env.SVAJNA_PROJECT_ROOT || process.cwd());
 
 function projectFile(source: string): string {
   const absolute = resolve(projectRoot, source);
